@@ -74,9 +74,10 @@ if #available(macOS 14, *) {
 
     check(makeHUDLayout(override: "26") is ClassicHUDLayout, "IDVOLUME_HUD=26 gives the classic layout")
     check(makeHUDLayout(override: "27.2") is SegmentedHUDLayout, "IDVOLUME_HUD=27.2 gives the segmented layout")
-    // this Mac runs macOS 27.2.1
-    check(makeHUDLayout(override: "x") is SegmentedHUDLayout, "an unknown IDVOLUME_HUD falls back to the version")
-    check(makeHUDLayout(override: nil) is SegmentedHUDLayout, "no IDVOLUME_HUD picks by version")
+    var newLook = false
+    if #available(macOS 27.2, *) { newLook = true }
+    check((makeHUDLayout(override: "x") is SegmentedHUDLayout) == newLook, "an unknown IDVOLUME_HUD falls back to the version")
+    check((makeHUDLayout(override: nil) is SegmentedHUDLayout) == newLook, "no IDVOLUME_HUD picks by version")
 
     // iconStaysPut: the speaker's body doesn't move when its waves or the slash change,
     // as in the system's. Found offline in the rendered panel at 2x: the bottom of the
@@ -103,7 +104,8 @@ if #available(macOS 14, *) {
               "the speaker's body stays put with \(what): \(String(describing: other)) against \(String(describing: body))")
     }
 } else {
-    check(false, "the segmented layout tests need macOS 14")
+    check(makeHUDLayout(override: "27.2") is ClassicHUDLayout, "before macOS 14, IDVOLUME_HUD=27.2 gives the classic layout")
+    print("skipped: the segmented layout needs macOS 14")
 }
 
 if failures > 0 {
