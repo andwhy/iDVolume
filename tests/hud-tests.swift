@@ -77,6 +77,31 @@ if #available(macOS 14, *) {
     // this Mac runs macOS 27.2.1
     check(makeHUDLayout(override: "x") is SegmentedHUDLayout, "an unknown IDVOLUME_HUD falls back to the version")
     check(makeHUDLayout(override: nil) is SegmentedHUDLayout, "no IDVOLUME_HUD picks by version")
+
+    // iconStaysPut: the speaker's body doesn't move when its waves or the slash change,
+    // as in the system's. Found offline in the rendered panel at 2x: the bottom of the
+    // body in a column through its box, and its left edge just above that.
+    func speakerBody(_ state: MonitorState) -> (bottom: Int, left: Int)? {
+        let layout = SegmentedHUDLayout()
+        layout.show(state, device: "Audient iD14", animated: false)
+        let view = layout.view
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+        func ink(_ x: Int, _ y: Int) -> Bool { (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.5 }
+        let column = Int(23.5 * scale)
+        guard let bottom = (0..<rep.pixelsHigh).last(where: { ink(column, $0) }) else { return nil }
+        let row = bottom - Int(2 * scale)
+        guard let left = (0..<Int(63 * scale)).first(where: { ink($0, row) }) else { return nil }
+        return (bottom, left)
+    }
+    let body = speakerBody(level(-84))
+    check(body != nil, "the speaker is drawn")
+    for (state, what) in [(level(-62), "two waves"), (level(-30), "three waves"), (level(-30, muted: true), "the slash")] {
+        let other = speakerBody(state)
+        check(other?.bottom == body?.bottom && other?.left == body?.left,
+              "the speaker's body stays put with \(what): \(String(describing: other)) against \(String(describing: body))")
+    }
 } else {
     check(false, "the segmented layout tests need macOS 14")
 }

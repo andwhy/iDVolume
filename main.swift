@@ -366,30 +366,45 @@ final class SegmentedHUDLayout: HUDLayout {
     let glassDarkening: CGFloat = 0.22
     let view = NSView()
     private let icon = NSImageView()
+    private let iconConfiguration = NSImage.SymbolConfiguration(pointSize: 26, weight: .regular)
     private let bar: SegmentedBar
     private var symbol = ""
 
     init() {
         view.frame = NSRect(origin: .zero, size: size)
         bar = SegmentedBar(frame: NSRect(x: 63, y: (size.height - 4) / 2, width: 213, height: 4))
-        // left aligned, so the speaker stays put while its waves come and go
-        icon.frame = NSRect(x: 16.5, y: 0, width: bar.frame.minX - 16.5, height: size.height)
-        icon.imageAlignment = .alignLeft
         icon.imageScaling = .scaleNone
-        icon.symbolConfiguration = .init(pointSize: 26, weight: .regular)
         icon.contentTintColor = .white
         [icon, bar].forEach(view.addSubview)
+    }
+
+    // Each symbol is placed by its alignment rect, which is the same for the
+    // speaker's body in all four, so the body stays put while the waves or the
+    // slash change, as in the system's. Their image boxes differ: centring
+    // those raised the slashed speaker by 1.5 pt.
+    private func place(_ image: NSImage) {
+        let alignment = image.alignmentRect
+        icon.frame = NSRect(x: 16.5 - alignment.minX, y: 31.75 - alignment.midY,
+                            width: image.size.width, height: image.size.height)
     }
 
     func show(_ state: MonitorState, device: String, animated: Bool) {
         bar.set(state.fraction, animated: animated)
         let name = state.symbolName
-        guard name != symbol, let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
+        guard name != symbol,
+              let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                  .withSymbolConfiguration(iconConfiguration) else { return }
+        place(image)
+        // the transition came with the macOS 14 SDK, in Xcode 15 (Swift 5.9)
+        #if compiler(>=5.9)
         if animated && !symbol.isEmpty {
             icon.setSymbolImage(image, contentTransition: .replace)
         } else {
             icon.image = image
         }
+        #else
+        icon.image = image
+        #endif
         symbol = name
     }
 }
