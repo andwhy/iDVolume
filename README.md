@@ -23,10 +23,16 @@ path: no virtual device, no software gain, no extra latency.
 - **Mute** turns the monitor mute on and off. Like in macOS, any volume key turns mute
   off.
 - **Option+volume key** still opens Sound settings.
-- For a second and a half a panel like the system volume indicator shows the level: it
-  drops out of the menu bar under the Control Center icon, Liquid Glass, with the device
-  name over a bar with a tick every 6 dB. Muted, the bar is empty. Apart from the device
-  name it has no text, so it reads the same in any language.
+- For a second and a half a panel like the system volume indicator shows the level. It
+  drops out of the menu bar under the Control Center icon, Liquid Glass, and looks like
+  the system's indicator of the macOS version it runs on:
+  - **macOS 27.2 and later:** a capsule with a speaker on the left that gains and loses
+    waves with the level, and a bar of 16 segments, one per 6 dB. Muted, the speaker is
+    crossed out and the bar is empty.
+  - **macOS 26.0 to 27.1:** the device name over a bar with a speaker at each end and a
+    tick every 6 dB. Muted, the bar is empty.
+
+  Apart from the device name it has no text, so it reads the same in any language.
 - It only acts while an Audient device is the default output. For the built-in speakers,
   AirPods and everything else, the keys reach macOS untouched.
 - If the interface can't be reached, the key goes through to macOS as usual.
@@ -60,13 +66,19 @@ under a darkening, and glass variant 13, which only bends the light at the edge.
 is looked up before use. If a macOS update removes any of them, the panel falls back to
 the public clear glass.
 
-All of it is one file, [main.swift](main.swift), about 560 lines.
+The panel itself, its place and its fall and rise are shared; what it holds, its size
+and its corners come from one of two layouts, picked at launch by macOS version. Setting
+`IDVOLUME_HUD` to `26` or `27.2` picks one instead, to compare them on one Mac. How the
+27.2 look was measured is in [docs/volume-hud-research.md](docs/volume-hud-research.md).
+
+All of it is one file, [main.swift](main.swift), about 710 lines.
 
 ## Requirements
 
 - macOS 13 or later.
 - Xcode or the Command Line Tools, for `swiftc`. The glass panel needs macOS 26 and
-  Xcode 26; otherwise the panel is the older blurred kind.
+  Xcode 26; otherwise the panel is the older blurred kind. The 27.2 look needs macOS
+  27.2.
 - Tested only with an iD14 MkII on macOS 27. The other iD models may use the same
   protocol, but they haven't been tried.
 
@@ -98,6 +110,18 @@ The log is at `~/Library/Logs/iDVolume.log`.
 This stops the app and removes it and its login agent. The Accessibility entry stays in
 System Settings until you delete it there.
 
+## Tests
+
+```
+./test.sh
+```
+
+runs the panel's tests: the icon for each level, the bar's segments, the sizes of both
+layouts and which one is picked. `./test.sh snapshot main.swift out.png -60` shows the
+panel at -60 dB over white and saves it as a PNG; give `muted` after the level for the
+muted panel, an older `main.swift` to compare against it, and `IDVOLUME_HUD=26` before it
+for the 26.0 to 27.1 look.
+
 ## Limitations
 
 - The protocol is unofficial. A firmware update from Audient may change it. Then the
@@ -105,6 +129,8 @@ System Settings until you delete it there.
 - On the MkII one knob controls both the monitors and the headphones. The keys change
   the main mix level. The headphones follow it only when they get the main mix, not a
   cue mix.
+- In the 27.2 look the fill moves smoothly and can stop inside a segment: a key press is
+  2 dB, a third of a segment, where the system's step is a whole segment.
 - Turning the knob doesn't show the panel. That would need constant polling of the
   device, and the BiD authors warn that frequent requests can hang the iD's control
   interface.

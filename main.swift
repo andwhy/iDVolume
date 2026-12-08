@@ -161,10 +161,9 @@ func audientDefaultOutput() -> String? {
 // MARK: - HUD
 //
 // A copy of the volume indicator of macOS 26 and later: a Liquid Glass panel
-// that drops out of the menu bar under its icon there, with the device name
-// over a bar that has a speaker at each end and a tick every 6 dB, 16 steps
-// like the system's. Muted, the bar is simply empty. The device's own name is
-// the only text, so there is nothing to translate.
+// that drops out of the menu bar under its icon there. VolumeHUD is the
+// panel; what it holds, and its size and corners, come from a layout. The
+// device's own name is the only text, so there is nothing to translate.
 
 func axValue<T>(_ element: AXUIElement, _ attribute: String) -> T? {
     var value: CFTypeRef?
@@ -236,18 +235,208 @@ final class LevelBar: NSView {
     }
 }
 
+// The bar of the macOS 27.2 indicator: 16 segments, one per 6 dB, rounded
+// only at the bar's two ends. The system's steps are whole segments, but
+// iDVolume's are 2 dB, so the fill moves smoothly and can end inside one.
+final class SegmentedBar: NSView {
+    static let segments = 16
+    static let gap: CGFloat = 1
+    private let fill = CALayer()
+
+    static func segmentFrames(width: CGFloat, height: CGFloat) -> [CGRect] {
+        let segment = (width - gap * CGFloat(segments - 1)) / CGFloat(segments)
+        return (0..<segments).map { CGRect(x: CGFloat($0) * (segment + gap), y: 0, width: segment, height: height) }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let content = CALayer(), track = CALayer()
+        content.frame = bounds
+        track.frame = bounds
+        fill.frame = CGRect(x: 0, y: 0, width: 0, height: bounds.height)
+        for (part, alpha) in [(track, 0.55), (fill, 1.0)] {
+            part.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
+            content.addSublayer(part)
+        }
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        mask.path = Self.segmentsPath(in: bounds)
+        content.mask = mask
+        layer?.addSublayer(content)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func segmentsPath(in bounds: CGRect) -> CGPath {
+        let frames = segmentFrames(width: bounds.width, height: bounds.height)
+        let round = min(2, bounds.height / 2)
+        let path = CGMutablePath()
+        for (index, r) in frames.enumerated() {
+            let left = index == 0 ? round : 0, right = index == frames.count - 1 ? round : 0
+            path.move(to: CGPoint(x: r.midX, y: r.minY))
+            path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: right)
+            path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: right)
+            path.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.minY), radius: left)
+            path.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY), radius: left)
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    func set(_ fraction: Double, animated: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.2)
+        fill.frame.size.width = bounds.width * fraction
+        CATransaction.commit()
+    }
+}
+
+// What the panel holds, and its shape. The panel keeps the window, its place,
+// the glass and the fall and rise; `show` only updates what is inside.
+protocol HUDLayout: AnyObject {
+    var size: NSSize { get }
+    var cornerRadius: CGFloat { get }
+    var glassDarkening: CGFloat { get }  // black over the blur, where the light glass is used
+    var view: NSView { get }
+    func show(_ state: MonitorState, device: String, animated: Bool)
+}
+
+// The indicator of macOS 26.0 to 27.1: the device name over a bar that has a
+// speaker at each end and a tick every 6 dB, 16 steps like the system's.
+// Muted, the bar is simply empty.
+final class ClassicHUDLayout: HUDLayout {
+    let size = NSSize(width: 292, height: 62)
+    let cornerRadius: CGFloat = 22
+    let glassDarkening: CGFloat = 0.2
+    let view = NSView()
+    private let title = NSTextField(labelWithString: "")
+    private let bar = LevelBar(frame: NSRect(x: 31, y: 14, width: 222, height: 10))
+
+    init() {
+        view.frame = NSRect(origin: .zero, size: size)
+        title.frame = NSRect(x: 15, y: 36, width: size.width - 30, height: 16)
+        title.font = .systemFont(ofSize: 12, weight: .medium)
+        title.textColor = .white
+        title.lineBreakMode = .byTruncatingTail
+        let quiet = Self.speaker("speaker.fill"), loud = Self.speaker("speaker.wave.3.fill")
+        quiet.setFrameOrigin(NSPoint(x: 14, y: 22 - quiet.frame.height / 2))
+        loud.setFrameOrigin(NSPoint(x: size.width - 14 - loud.frame.width, y: 22 - loud.frame.height / 2))
+        [title, quiet, bar, loud].forEach(view.addSubview)
+    }
+
+    func show(_ state: MonitorState, device: String, animated: Bool) {
+        title.stringValue = device
+        bar.set(state.fraction, animated: animated)
+    }
+
+    private static func speaker(_ symbol: String) -> NSImageView {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) ?? NSImage()
+        let view = NSImageView(image: image)
+        view.contentTintColor = .white
+        view.frame.size = image.size
+        return view
+    }
+}
+
+extension MonitorState {
+    // The icon of the macOS 27.2 indicator, by thirds of the range: one wave
+    // was seen at 1/16 and 2/16, two at 8/16. Nothing to hear is the slash.
+    var symbolName: String {
+        switch fraction {
+        case ...0: return "speaker.slash.fill"
+        case ..<(1.0 / 3): return "speaker.wave.1.fill"
+        case ..<(2.0 / 3): return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
+    }
+}
+
+// The indicator of macOS 27.2 and later: a capsule with no title, one
+// speaker in its left end that follows the level, and a segmented bar.
+@available(macOS 14, *)
+final class SegmentedHUDLayout: HUDLayout {
+    // Measured on a frame of the system's over white, captured on 27.2.1:
+    // the capsule is 307 pt wide, the glass 198 grey where 0.2 gives 204,
+    // and the icon's ink 45 by 45 px, as speaker.wave.1.fill at 26 pt.
+    let size = NSSize(width: 307, height: 64)
+    let cornerRadius: CGFloat = 32
+    let glassDarkening: CGFloat = 0.22
+    let view = NSView()
+    private let icon = NSImageView()
+    private let iconConfiguration = NSImage.SymbolConfiguration(pointSize: 26, weight: .regular)
+    private let bar: SegmentedBar
+    private var symbol = ""
+
+    init() {
+        view.frame = NSRect(origin: .zero, size: size)
+        bar = SegmentedBar(frame: NSRect(x: 63, y: (size.height - 4) / 2, width: 213, height: 4))
+        icon.imageScaling = .scaleNone
+        icon.contentTintColor = .white
+        [icon, bar].forEach(view.addSubview)
+    }
+
+    // Each symbol is placed by its alignment rect, which is the same for the
+    // speaker's body in all four, so the body stays put while the waves or the
+    // slash change, as in the system's. Their image boxes differ: centring
+    // those raised the slashed speaker by 1.5 pt.
+    private func place(_ image: NSImage) {
+        let alignment = image.alignmentRect
+        icon.frame = NSRect(x: 16.5 - alignment.minX, y: 31.75 - alignment.midY,
+                            width: image.size.width, height: image.size.height)
+    }
+
+    func show(_ state: MonitorState, device: String, animated: Bool) {
+        bar.set(state.fraction, animated: animated)
+        let name = state.symbolName
+        guard name != symbol,
+              let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                  .withSymbolConfiguration(iconConfiguration) else { return }
+        place(image)
+        // the transition came with the macOS 14 SDK, in Xcode 15 (Swift 5.9)
+        #if compiler(>=5.9)
+        if animated && !symbol.isEmpty {
+            icon.setSymbolImage(image, contentTransition: .replace)
+        } else {
+            icon.image = image
+        }
+        #else
+        icon.image = image
+        #endif
+        symbol = name
+    }
+}
+
+// The layout for this Mac: the new look from macOS 27.2, which redrew the
+// system's indicator. IDVOLUME_HUD set to 26 or 27.2 picks one for checks.
+func makeHUDLayout(override: String? = ProcessInfo.processInfo.environment["IDVOLUME_HUD"]) -> HUDLayout {
+    switch override {
+    case "26":
+        return ClassicHUDLayout()
+    case "27.2":
+        if #available(macOS 14, *) { return SegmentedHUDLayout() }
+    default:
+        break
+    }
+    if #available(macOS 27.2, *) { return SegmentedHUDLayout() }
+    return ClassicHUDLayout()
+}
+
 final class VolumeHUD {
-    private let size = NSSize(width: 292, height: 62)
+    private let layout: HUDLayout
+    private let size: NSSize
     private let gap: CGFloat = 11   // to the menu bar and the screen edge
     private let room: CGFloat = 24  // around the panel, for the fall and the spring
     private let panel: NSPanel
     private let mover = NSView()
-    private let title = NSTextField(labelWithString: "")
-    private let bar = LevelBar(frame: NSRect(x: 31, y: 14, width: 222, height: 10))
     private var shown = false
     private var generation = 0
 
-    init() {
+    init(layout: HUDLayout = makeHUDLayout()) {
+        self.layout = layout
+        size = layout.size
         // a hung menu bar must not hold up the key tap
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.2)
         let frame = NSRect(origin: .zero, size: size).insetBy(dx: -room, dy: -room)
@@ -261,17 +450,8 @@ final class VolumeHUD {
         // dark like the system's in either mode, so the white reads on any background
         panel.appearance = NSAppearance(named: .darkAqua)
 
-        let content = NSView(frame: NSRect(origin: .zero, size: size))
-        title.frame = NSRect(x: 15, y: 36, width: size.width - 30, height: 16)
-        title.font = .systemFont(ofSize: 12, weight: .medium)
-        title.textColor = .white
-        title.lineBreakMode = .byTruncatingTail
-        let quiet = Self.speaker("speaker.fill"), loud = Self.speaker("speaker.wave.3.fill")
-        quiet.setFrameOrigin(NSPoint(x: 14, y: 22 - quiet.frame.height / 2))
-        loud.setFrameOrigin(NSPoint(x: size.width - 14 - loud.frame.width, y: 22 - loud.frame.height / 2))
-        [title, quiet, bar, loud].forEach(content.addSubview)
-
-        let card = Self.backdrop(for: content)
+        let content = layout.view
+        let card = Self.backdrop(for: content, radius: layout.cornerRadius, darkening: layout.glassDarkening)
         card.frame = content.frame
         mover.frame = NSRect(origin: NSPoint(x: room, y: room), size: size)
         mover.wantsLayer = true
@@ -283,13 +463,13 @@ final class VolumeHUD {
 
     // Clear Liquid Glass like the system's; the blurred HUD of old where the
     // system or the SDK (before Xcode 26) has no glass.
-    private static func backdrop(for content: NSView) -> NSView {
+    private static func backdrop(for content: NSView, radius: CGFloat, darkening: CGFloat) -> NSView {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            if let glass = lightGlass(for: content) { return glass }
+            if let glass = lightGlass(for: content, radius: radius, darkening: darkening) { return glass }
             let glass = NSGlassEffectView()
             glass.style = .clear
-            glass.cornerRadius = 22
+            glass.cornerRadius = radius
             glass.contentView = content
             return glass
         }
@@ -298,7 +478,7 @@ final class VolumeHUD {
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.maskImage = roundedMask(radius: 22)
+        effect.maskImage = roundedMask(radius: radius)
         effect.addSubview(content)
         return effect
     }
@@ -311,7 +491,7 @@ final class VolumeHUD {
     // which only bends the light at the edge. Every piece is looked up first;
     // if one is missing, nil, and the public glass is used.
     @available(macOS 26, *)
-    private static func lightGlass(for content: NSView) -> NSView? {
+    private static func lightGlass(for content: NSView, radius: CGFloat, darkening amount: CGFloat) -> NSView? {
         let filterWithType = NSSelectorFromString("filterWithType:"), inputKeys = NSSelectorFromString("inputKeys")
         guard let backdropType = NSClassFromString("CABackdropLayer") as? CALayer.Type,
               backdropType.instancesRespond(to: NSSelectorFromString("setWindowServerAware:")),
@@ -326,11 +506,11 @@ final class VolumeHUD {
         backdrop.setValue(true, forKey: "windowServerAware")
         backdrop.filters = [blur]
         let darkening = CALayer()
-        darkening.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
+        darkening.backgroundColor = NSColor.black.withAlphaComponent(amount).cgColor
 
         let view = NSView(frame: content.frame)
         view.wantsLayer = true
-        view.layer?.cornerRadius = 22
+        view.layer?.cornerRadius = radius
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         for layer in [backdrop, darkening] {
@@ -338,21 +518,12 @@ final class VolumeHUD {
             view.layer?.addSublayer(layer)
         }
         let edge = NSGlassEffectView(frame: view.bounds)
-        edge.cornerRadius = 22
+        edge.cornerRadius = radius
         edge.setValue(13, forKey: "_variant")
         [edge, content].forEach(view.addSubview)
         return view
     }
     #endif
-
-    private static func speaker(_ symbol: String) -> NSImageView {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) ?? NSImage()
-        let view = NSImageView(image: image)
-        view.contentTintColor = .white
-        view.frame.size = image.size
-        return view
-    }
 
     private static func roundedMask(radius: CGFloat) -> NSImage {
         let edge = radius * 2 + 1
@@ -436,8 +607,7 @@ final class VolumeHUD {
     }
 
     func show(_ state: MonitorState, device: String) {
-        title.stringValue = device
-        bar.set(state.fraction, animated: shown)
+        layout.show(state, device: device, animated: shown)
         if !shown {
             if !panel.isVisible {
                 guard let frame = placement() else { return }
