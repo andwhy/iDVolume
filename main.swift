@@ -161,10 +161,9 @@ func audientDefaultOutput() -> String? {
 // MARK: - HUD
 //
 // A copy of the volume indicator of macOS 26 and later: a Liquid Glass panel
-// that drops out of the menu bar under its icon there, with the device name
-// over a bar that has a speaker at each end and a tick every 6 dB, 16 steps
-// like the system's. Muted, the bar is simply empty. The device's own name is
-// the only text, so there is nothing to translate.
+// that drops out of the menu bar under its icon there. VolumeHUD is the
+// panel; what it holds, and its size and corners, come from a layout. The
+// device's own name is the only text, so there is nothing to translate.
 
 func axValue<T>(_ element: AXUIElement, _ attribute: String) -> T? {
     var value: CFTypeRef?
@@ -236,18 +235,70 @@ final class LevelBar: NSView {
     }
 }
 
+// What the panel holds, and its shape. The panel keeps the window, its place,
+// the glass and the fall and rise; `show` only updates what is inside.
+protocol HUDLayout: AnyObject {
+    var size: NSSize { get }
+    var cornerRadius: CGFloat { get }
+    var view: NSView { get }
+    func show(_ state: MonitorState, device: String, animated: Bool)
+}
+
+// The indicator of macOS 26.0 to 27.1: the device name over a bar that has a
+// speaker at each end and a tick every 6 dB, 16 steps like the system's.
+// Muted, the bar is simply empty.
+final class ClassicHUDLayout: HUDLayout {
+    let size = NSSize(width: 292, height: 62)
+    let cornerRadius: CGFloat = 22
+    let view = NSView()
+    private let title = NSTextField(labelWithString: "")
+    private let bar = LevelBar(frame: NSRect(x: 31, y: 14, width: 222, height: 10))
+
+    init() {
+        view.frame = NSRect(origin: .zero, size: size)
+        title.frame = NSRect(x: 15, y: 36, width: size.width - 30, height: 16)
+        title.font = .systemFont(ofSize: 12, weight: .medium)
+        title.textColor = .white
+        title.lineBreakMode = .byTruncatingTail
+        let quiet = Self.speaker("speaker.fill"), loud = Self.speaker("speaker.wave.3.fill")
+        quiet.setFrameOrigin(NSPoint(x: 14, y: 22 - quiet.frame.height / 2))
+        loud.setFrameOrigin(NSPoint(x: size.width - 14 - loud.frame.width, y: 22 - loud.frame.height / 2))
+        [title, quiet, bar, loud].forEach(view.addSubview)
+    }
+
+    func show(_ state: MonitorState, device: String, animated: Bool) {
+        title.stringValue = device
+        bar.set(state.fraction, animated: animated)
+    }
+
+    private static func speaker(_ symbol: String) -> NSImageView {
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) ?? NSImage()
+        let view = NSImageView(image: image)
+        view.contentTintColor = .white
+        view.frame.size = image.size
+        return view
+    }
+}
+
+// The layout for this Mac. IDVOLUME_HUD picks one for checks.
+func makeHUDLayout(override: String? = ProcessInfo.processInfo.environment["IDVOLUME_HUD"]) -> HUDLayout {
+    ClassicHUDLayout()
+}
+
 final class VolumeHUD {
-    private let size = NSSize(width: 292, height: 62)
+    private let layout: HUDLayout
+    private let size: NSSize
     private let gap: CGFloat = 11   // to the menu bar and the screen edge
     private let room: CGFloat = 24  // around the panel, for the fall and the spring
     private let panel: NSPanel
     private let mover = NSView()
-    private let title = NSTextField(labelWithString: "")
-    private let bar = LevelBar(frame: NSRect(x: 31, y: 14, width: 222, height: 10))
     private var shown = false
     private var generation = 0
 
-    init() {
+    init(layout: HUDLayout = makeHUDLayout()) {
+        self.layout = layout
+        size = layout.size
         // a hung menu bar must not hold up the key tap
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.2)
         let frame = NSRect(origin: .zero, size: size).insetBy(dx: -room, dy: -room)
@@ -261,17 +312,8 @@ final class VolumeHUD {
         // dark like the system's in either mode, so the white reads on any background
         panel.appearance = NSAppearance(named: .darkAqua)
 
-        let content = NSView(frame: NSRect(origin: .zero, size: size))
-        title.frame = NSRect(x: 15, y: 36, width: size.width - 30, height: 16)
-        title.font = .systemFont(ofSize: 12, weight: .medium)
-        title.textColor = .white
-        title.lineBreakMode = .byTruncatingTail
-        let quiet = Self.speaker("speaker.fill"), loud = Self.speaker("speaker.wave.3.fill")
-        quiet.setFrameOrigin(NSPoint(x: 14, y: 22 - quiet.frame.height / 2))
-        loud.setFrameOrigin(NSPoint(x: size.width - 14 - loud.frame.width, y: 22 - loud.frame.height / 2))
-        [title, quiet, bar, loud].forEach(content.addSubview)
-
-        let card = Self.backdrop(for: content)
+        let content = layout.view
+        let card = Self.backdrop(for: content, radius: layout.cornerRadius)
         card.frame = content.frame
         mover.frame = NSRect(origin: NSPoint(x: room, y: room), size: size)
         mover.wantsLayer = true
@@ -283,13 +325,13 @@ final class VolumeHUD {
 
     // Clear Liquid Glass like the system's; the blurred HUD of old where the
     // system or the SDK (before Xcode 26) has no glass.
-    private static func backdrop(for content: NSView) -> NSView {
+    private static func backdrop(for content: NSView, radius: CGFloat) -> NSView {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            if let glass = lightGlass(for: content) { return glass }
+            if let glass = lightGlass(for: content, radius: radius) { return glass }
             let glass = NSGlassEffectView()
             glass.style = .clear
-            glass.cornerRadius = 22
+            glass.cornerRadius = radius
             glass.contentView = content
             return glass
         }
@@ -298,7 +340,7 @@ final class VolumeHUD {
         effect.material = .hudWindow
         effect.blendingMode = .behindWindow
         effect.state = .active
-        effect.maskImage = roundedMask(radius: 22)
+        effect.maskImage = roundedMask(radius: radius)
         effect.addSubview(content)
         return effect
     }
@@ -311,7 +353,7 @@ final class VolumeHUD {
     // which only bends the light at the edge. Every piece is looked up first;
     // if one is missing, nil, and the public glass is used.
     @available(macOS 26, *)
-    private static func lightGlass(for content: NSView) -> NSView? {
+    private static func lightGlass(for content: NSView, radius: CGFloat) -> NSView? {
         let filterWithType = NSSelectorFromString("filterWithType:"), inputKeys = NSSelectorFromString("inputKeys")
         guard let backdropType = NSClassFromString("CABackdropLayer") as? CALayer.Type,
               backdropType.instancesRespond(to: NSSelectorFromString("setWindowServerAware:")),
@@ -330,7 +372,7 @@ final class VolumeHUD {
 
         let view = NSView(frame: content.frame)
         view.wantsLayer = true
-        view.layer?.cornerRadius = 22
+        view.layer?.cornerRadius = radius
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         for layer in [backdrop, darkening] {
@@ -338,21 +380,12 @@ final class VolumeHUD {
             view.layer?.addSublayer(layer)
         }
         let edge = NSGlassEffectView(frame: view.bounds)
-        edge.cornerRadius = 22
+        edge.cornerRadius = radius
         edge.setValue(13, forKey: "_variant")
         [edge, content].forEach(view.addSubview)
         return view
     }
     #endif
-
-    private static func speaker(_ symbol: String) -> NSImageView {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) ?? NSImage()
-        let view = NSImageView(image: image)
-        view.contentTintColor = .white
-        view.frame.size = image.size
-        return view
-    }
 
     private static func roundedMask(radius: CGFloat) -> NSImage {
         let edge = radius * 2 + 1
@@ -436,8 +469,7 @@ final class VolumeHUD {
     }
 
     func show(_ state: MonitorState, device: String) {
-        title.stringValue = device
-        bar.set(state.fraction, animated: shown)
+        layout.show(state, device: device, animated: shown)
         if !shown {
             if !panel.isVisible {
                 guard let frame = placement() else { return }
