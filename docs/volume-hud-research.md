@@ -88,6 +88,10 @@ gives our side.
 - Rendered offline at 2x, `speaker.wave.1.fill` at 26 pt regular has the system icon's ink box and
   the same widths along its middle row (body 30 px, wave 4 px); 25 and 27 pt and the medium
   weight do not.
+- The four speaker symbols draw the same body inside different image boxes: at 26 pt the slashed
+  one's box is 33 pt tall against 28 for one wave. Centring the boxes put the slashed speaker 1.5 pt
+  higher and 0.5 pt right of the others; placing each by its `alignmentRect` keeps the body still,
+  as the system does. Lining up the rendered bodies gives the same offsets as the alignment rects.
 - The segment pitch fixes the bar at x 63 to 276 (213 wide): a bar 1 pt narrower would put the
   last segment's start 1 pt left of the system's.
 - Not matched: over flat white the system's capsule shows a thin dark rim at the sides and a
