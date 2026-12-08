@@ -298,6 +298,7 @@ final class SegmentedBar: NSView {
 protocol HUDLayout: AnyObject {
     var size: NSSize { get }
     var cornerRadius: CGFloat { get }
+    var glassDarkening: CGFloat { get }  // black over the blur, where the light glass is used
     var view: NSView { get }
     func show(_ state: MonitorState, device: String, animated: Bool)
 }
@@ -308,6 +309,7 @@ protocol HUDLayout: AnyObject {
 final class ClassicHUDLayout: HUDLayout {
     let size = NSSize(width: 292, height: 62)
     let cornerRadius: CGFloat = 22
+    let glassDarkening: CGFloat = 0.2
     let view = NSView()
     private let title = NSTextField(labelWithString: "")
     private let bar = LevelBar(frame: NSRect(x: 31, y: 14, width: 222, height: 10))
@@ -356,8 +358,12 @@ extension MonitorState {
 // speaker in its left end that follows the level, and a segmented bar.
 @available(macOS 14, *)
 final class SegmentedHUDLayout: HUDLayout {
-    let size = NSSize(width: 308, height: 64)
+    // Measured on a frame of the system's over white, captured on 27.2.1:
+    // the capsule is 307 pt wide, the glass 198 grey where 0.2 gives 204,
+    // and the icon's ink 45 by 45 px, as speaker.wave.1.fill at 26 pt.
+    let size = NSSize(width: 307, height: 64)
     let cornerRadius: CGFloat = 32
+    let glassDarkening: CGFloat = 0.22
     let view = NSView()
     private let icon = NSImageView()
     private let bar: SegmentedBar
@@ -367,10 +373,10 @@ final class SegmentedHUDLayout: HUDLayout {
         view.frame = NSRect(origin: .zero, size: size)
         bar = SegmentedBar(frame: NSRect(x: 63, y: (size.height - 4) / 2, width: 213, height: 4))
         // left aligned, so the speaker stays put while its waves come and go
-        icon.frame = NSRect(x: 18.5, y: 0, width: bar.frame.minX - 18.5, height: size.height)
+        icon.frame = NSRect(x: 16.5, y: 0, width: bar.frame.minX - 16.5, height: size.height)
         icon.imageAlignment = .alignLeft
         icon.imageScaling = .scaleNone
-        icon.symbolConfiguration = .init(pointSize: 24, weight: .regular)
+        icon.symbolConfiguration = .init(pointSize: 26, weight: .regular)
         icon.contentTintColor = .white
         [icon, bar].forEach(view.addSubview)
     }
@@ -430,7 +436,7 @@ final class VolumeHUD {
         panel.appearance = NSAppearance(named: .darkAqua)
 
         let content = layout.view
-        let card = Self.backdrop(for: content, radius: layout.cornerRadius)
+        let card = Self.backdrop(for: content, radius: layout.cornerRadius, darkening: layout.glassDarkening)
         card.frame = content.frame
         mover.frame = NSRect(origin: NSPoint(x: room, y: room), size: size)
         mover.wantsLayer = true
@@ -442,10 +448,10 @@ final class VolumeHUD {
 
     // Clear Liquid Glass like the system's; the blurred HUD of old where the
     // system or the SDK (before Xcode 26) has no glass.
-    private static func backdrop(for content: NSView, radius: CGFloat) -> NSView {
+    private static func backdrop(for content: NSView, radius: CGFloat, darkening: CGFloat) -> NSView {
         #if compiler(>=6.2)
         if #available(macOS 26, *) {
-            if let glass = lightGlass(for: content, radius: radius) { return glass }
+            if let glass = lightGlass(for: content, radius: radius, darkening: darkening) { return glass }
             let glass = NSGlassEffectView()
             glass.style = .clear
             glass.cornerRadius = radius
@@ -470,7 +476,7 @@ final class VolumeHUD {
     // which only bends the light at the edge. Every piece is looked up first;
     // if one is missing, nil, and the public glass is used.
     @available(macOS 26, *)
-    private static func lightGlass(for content: NSView, radius: CGFloat) -> NSView? {
+    private static func lightGlass(for content: NSView, radius: CGFloat, darkening amount: CGFloat) -> NSView? {
         let filterWithType = NSSelectorFromString("filterWithType:"), inputKeys = NSSelectorFromString("inputKeys")
         guard let backdropType = NSClassFromString("CABackdropLayer") as? CALayer.Type,
               backdropType.instancesRespond(to: NSSelectorFromString("setWindowServerAware:")),
@@ -485,7 +491,7 @@ final class VolumeHUD {
         backdrop.setValue(true, forKey: "windowServerAware")
         backdrop.filters = [blur]
         let darkening = CALayer()
-        darkening.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
+        darkening.backgroundColor = NSColor.black.withAlphaComponent(amount).cgColor
 
         let view = NSView(frame: content.frame)
         view.wantsLayer = true

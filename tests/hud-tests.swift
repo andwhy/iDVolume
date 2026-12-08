@@ -14,6 +14,7 @@ do {
     let layout = ClassicHUDLayout()
     check(layout.size == NSSize(width: 292, height: 62), "classic layout is 292 x 62, got \(layout.size)")
     check(layout.cornerRadius == 22, "classic layout has radius 22, got \(layout.cornerRadius)")
+    check(layout.glassDarkening == 0.2, "classic glass darkens by 0.2, got \(layout.glassDarkening)")
 }
 
 func level(_ db: Double, muted: Bool = false) -> MonitorState {
@@ -67,8 +68,9 @@ do {
 // segmentedLayoutSize and layoutChoice
 if #available(macOS 14, *) {
     let layout = SegmentedHUDLayout()
-    check(layout.size == NSSize(width: 308, height: 64), "segmented layout is 308 x 64, got \(layout.size)")
+    check(layout.size == NSSize(width: 307, height: 64), "segmented layout is 307 x 64, got \(layout.size)")
     check(layout.cornerRadius == 32, "segmented layout has radius 32, got \(layout.cornerRadius)")
+    check(layout.glassDarkening == 0.22, "segmented glass darkens by 0.22, got \(layout.glassDarkening)")
 
     check(makeHUDLayout(override: "26") is ClassicHUDLayout, "IDVOLUME_HUD=26 gives the classic layout")
     check(makeHUDLayout(override: "27.2") is SegmentedHUDLayout, "IDVOLUME_HUD=27.2 gives the segmented layout")
