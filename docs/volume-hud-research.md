@@ -1,7 +1,8 @@
 # Volume HUD research
 
-What was tried to show or copy the macOS volume indicator, and what it showed. Current as of
-2026-12-08, macOS 27.2.1 (26B131), Xcode 27.2, on a Mac16,12 with a 5K Studio Display.
+What was tried to show or copy the macOS volume indicator, what it showed, and how the copy of the
+27.2 look was matched to it. Current as of 2026-12-08, macOS 27.2.1 (26B131), Xcode 27.2, on a
+Mac16,12 with a 5K Studio Display.
 
 ## Can a third-party app show the system indicator?
 
@@ -66,3 +67,31 @@ Introduced in macOS 27.2 beta 2 ([MacRumors](https://www.macrumors.com/2026/09/2
 - Over white the glass comes out at 198 grey (253 behind it): about 78 % brightness, a thin dark
   rim at the sides and a light one along the top.
 - For a device without volume the bar is a plain line and the icon is `speaker.wave.2.fill`.
+
+## Matching the copy
+
+The copy (`SegmentedHUDLayout`) was compared with the system frame at 2/16 over white, both
+measured the same way: edges from the first pixel darker than 235 along the middle row, glass as
+the median below the bar, icon ink as pixels 25 levels over the glass. `./test.sh snapshot`
+gives our side.
+
+| Part | System, 27.2.1 | First cut | As built |
+|---|---|---|---|
+| Capsule | 307.2 × 64 pt (sub-pixel edges) | 308 × 64 | 307 × 64 |
+| Glass over white | 198 (white reads 253) | 204 (white 255), darkening 0.2 | 199, darkening 0.22 |
+| Icon ink, `speaker.wave.1.fill` | 45 × 45 px, left 20.5 pt, centre 31.8, 32.2 | 42 × 41 px at 24 pt | 45 × 45 px at 26 pt regular, x 16.5: same left and centre |
+| Segments | start every 13.375 pt from x 63 | the same | the same |
+| Filled / empty | 253 / 229 | 255 / 232 | 255 / 230 |
+
+- The system's frames come from a screen recording, which reads white as 253; our snapshots are
+  stills, white 255. The table keeps each side's own numbers.
+- Rendered offline at 2x, `speaker.wave.1.fill` at 26 pt regular has the system icon's ink box and
+  the same widths along its middle row (body 30 px, wave 4 px); 25 and 27 pt and the medium
+  weight do not.
+- The segment pitch fixes the bar at x 63 to 276 (213 wide): a bar 1 pt narrower would put the
+  last segment's start 1 pt left of the system's.
+- Not matched: over flat white the system's capsule shows a thin dark rim at the sides and a
+  lighter band along the top and bottom; ours shows none there, like the 26.0 to 27.1 copy. Over
+  real content glass variant 13 gives our panel an edge of its own.
+- A recording through -84, -82, -62, -30, mute, unmute and -96 dB showed the replace transition
+  between icons, and on mute the slash and the bar emptying without the panel dropping again.

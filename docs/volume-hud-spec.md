@@ -1,7 +1,9 @@
 # Volume HUD spec: the macOS 27.2 look
 
-How iDVolume's level panel follows the volume indicator macOS 27.2 introduced. Draft, 2026-12-08,
-against commit d41d56a. Measurements and how they were taken: [volume-hud-research.md](volume-hud-research.md).
+How iDVolume's level panel follows the volume indicator macOS 27.2 introduced. Built, 2026-12-08,
+on branch `claude/volume-hud-27-2` (commit d0741c5); written against d41d56a. Measurements and how
+they were taken: [volume-hud-research.md](volume-hud-research.md). As built, the capsule is 307 pt
+wide, not 308, the icon 26 pt regular and the glass darkening 0.22: the research notes say why.
 
 ## Why
 

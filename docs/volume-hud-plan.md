@@ -2,7 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-Status: ready to execute, 2026-12-08, against commit d41d56a.
+Status: done, 2026-12-08, commits 7aa39c2 to d0741c5 and the README; written against d41d56a.
+Task 3 changed three values: the capsule is 307 wide, the icon 26 pt at x 16.5, the glass
+darkening 0.22 (see the research notes).
 
 **Goal:** On macOS 27.2 and later the level panel looks like the system's new volume indicator; on 26.0 to 27.1 it stays exactly as it is.
 
