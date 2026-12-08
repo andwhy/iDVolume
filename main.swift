@@ -235,6 +235,64 @@ final class LevelBar: NSView {
     }
 }
 
+// The bar of the macOS 27.2 indicator: 16 segments, one per 6 dB, rounded
+// only at the bar's two ends. The system's steps are whole segments, but
+// iDVolume's are 2 dB, so the fill moves smoothly and can end inside one.
+final class SegmentedBar: NSView {
+    static let segments = 16
+    static let gap: CGFloat = 1
+    private let fill = CALayer()
+
+    static func segmentFrames(width: CGFloat, height: CGFloat) -> [CGRect] {
+        let segment = (width - gap * CGFloat(segments - 1)) / CGFloat(segments)
+        return (0..<segments).map { CGRect(x: CGFloat($0) * (segment + gap), y: 0, width: segment, height: height) }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        let content = CALayer(), track = CALayer()
+        content.frame = bounds
+        track.frame = bounds
+        fill.frame = CGRect(x: 0, y: 0, width: 0, height: bounds.height)
+        for (part, alpha) in [(track, 0.55), (fill, 1.0)] {
+            part.backgroundColor = NSColor.white.withAlphaComponent(alpha).cgColor
+            content.addSublayer(part)
+        }
+        let mask = CAShapeLayer()
+        mask.frame = bounds
+        mask.path = Self.segmentsPath(in: bounds)
+        content.mask = mask
+        layer?.addSublayer(content)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func segmentsPath(in bounds: CGRect) -> CGPath {
+        let frames = segmentFrames(width: bounds.width, height: bounds.height)
+        let round = min(2, bounds.height / 2)
+        let path = CGMutablePath()
+        for (index, r) in frames.enumerated() {
+            let left = index == 0 ? round : 0, right = index == frames.count - 1 ? round : 0
+            path.move(to: CGPoint(x: r.midX, y: r.minY))
+            path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: right)
+            path.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: right)
+            path.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.minX, y: r.minY), radius: left)
+            path.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.minY), radius: left)
+            path.closeSubpath()
+        }
+        return path
+    }
+
+    func set(_ fraction: Double, animated: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(!animated)
+        CATransaction.setAnimationDuration(0.2)
+        fill.frame.size.width = bounds.width * fraction
+        CATransaction.commit()
+    }
+}
+
 // What the panel holds, and its shape. The panel keeps the window, its place,
 // the glass and the fall and rise; `show` only updates what is inside.
 protocol HUDLayout: AnyObject {
@@ -281,9 +339,68 @@ final class ClassicHUDLayout: HUDLayout {
     }
 }
 
-// The layout for this Mac. IDVOLUME_HUD picks one for checks.
+extension MonitorState {
+    // The icon of the macOS 27.2 indicator, by thirds of the range: one wave
+    // was seen at 1/16 and 2/16, two at 8/16. Nothing to hear is the slash.
+    var symbolName: String {
+        switch fraction {
+        case ...0: return "speaker.slash.fill"
+        case ..<(1.0 / 3): return "speaker.wave.1.fill"
+        case ..<(2.0 / 3): return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
+    }
+}
+
+// The indicator of macOS 27.2 and later: a capsule with no title, one
+// speaker in its left end that follows the level, and a segmented bar.
+@available(macOS 14, *)
+final class SegmentedHUDLayout: HUDLayout {
+    let size = NSSize(width: 308, height: 64)
+    let cornerRadius: CGFloat = 32
+    let view = NSView()
+    private let icon = NSImageView()
+    private let bar: SegmentedBar
+    private var symbol = ""
+
+    init() {
+        view.frame = NSRect(origin: .zero, size: size)
+        bar = SegmentedBar(frame: NSRect(x: 63, y: (size.height - 4) / 2, width: 213, height: 4))
+        // left aligned, so the speaker stays put while its waves come and go
+        icon.frame = NSRect(x: 18.5, y: 0, width: bar.frame.minX - 18.5, height: size.height)
+        icon.imageAlignment = .alignLeft
+        icon.imageScaling = .scaleNone
+        icon.symbolConfiguration = .init(pointSize: 24, weight: .regular)
+        icon.contentTintColor = .white
+        [icon, bar].forEach(view.addSubview)
+    }
+
+    func show(_ state: MonitorState, device: String, animated: Bool) {
+        bar.set(state.fraction, animated: animated)
+        let name = state.symbolName
+        guard name != symbol, let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return }
+        if animated && !symbol.isEmpty {
+            icon.setSymbolImage(image, contentTransition: .replace)
+        } else {
+            icon.image = image
+        }
+        symbol = name
+    }
+}
+
+// The layout for this Mac: the new look from macOS 27.2, which redrew the
+// system's indicator. IDVOLUME_HUD set to 26 or 27.2 picks one for checks.
 func makeHUDLayout(override: String? = ProcessInfo.processInfo.environment["IDVOLUME_HUD"]) -> HUDLayout {
-    ClassicHUDLayout()
+    switch override {
+    case "26":
+        return ClassicHUDLayout()
+    case "27.2":
+        if #available(macOS 14, *) { return SegmentedHUDLayout() }
+    default:
+        break
+    }
+    if #available(macOS 27.2, *) { return SegmentedHUDLayout() }
+    return ClassicHUDLayout()
 }
 
 final class VolumeHUD {
